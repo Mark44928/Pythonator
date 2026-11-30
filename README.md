@@ -4,8 +4,6 @@
 
 Implicit multiplication, percent postfix, factorial, hex/bin/oct, user functions, constants, angle units, memory, plots, and more. No `eval()`. No dependencies.
 
-<p align="center"><img src="assets/logo.svg" width="760" alt="Pythonator logo"></p>
-
 ## Quick start
 
 ```bash
