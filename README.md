@@ -1,5 +1,9 @@
 # Pythonator
 
+[![CI](https://github.com/Mark44928/Pythonator/actions/workflows/ci.yml/badge.svg)](https://github.com/Mark44928/Pythonator/actions/workflows/ci.yml)
+[![Pages](https://github.com/Mark44928/Pythonator/actions/workflows/pages.yml/badge.svg)](https://github.com/Mark44928/Pythonator/actions/workflows/pages.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 **Dependency-free Python rewrite of Plusalator — Qalculate-style calculator REPL and `--eval` CLI. Pure stdlib.**
 
 Implicit multiplication, percent postfix, factorial, hex/bin/oct, user functions, constants, angle units, memory, plots, and more. No `eval()`. No dependencies.
