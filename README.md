@@ -12,8 +12,6 @@ Implicit multiplication, percent postfix, factorial, hex/bin/oct, user functions
 
 ## Screenshots
 
-![Pythonator docs (live site)](docs/screenshot-web.png)
-
 ![Pythonator REPL](docs/screenshot-term.png)
 
 ## Quick start
