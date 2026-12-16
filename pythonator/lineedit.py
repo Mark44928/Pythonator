@@ -27,6 +27,19 @@ def strip_ansi(text):
 def term_width():
     return shutil.get_terminal_size((80, 24)).columns
 
+def complete_prefix(prefix, candidates):
+    """Return (replacement, matches) for prefix completion.
+
+    A unique match replaces the prefix outright; several matches extend to
+    their longest common prefix; no match leaves the prefix untouched.
+    """
+    matches = sorted(candidate for candidate in candidates if candidate.startswith(prefix))
+    if not matches:
+        return prefix, matches
+    if len(matches) == 1:
+        return matches[0], matches
+    return os.path.commonprefix(matches), matches
+
 class LineEditor:
     def __init__(self, history_path):
         self.history_path = pathlib.Path(history_path)
@@ -38,6 +51,7 @@ class LineEditor:
         self.transient_prompt = ""
         self.right_status = ""
         self.was_transient = False
+        self.completions = None
 
     def load_history(self):
         try:
@@ -143,14 +157,17 @@ class LineEditor:
             if value == 0x03: return ("ctrl_c", "")
             if value == 0x04: return ("ctrl_d", "")
             if value in (0x0A, 0x0D): return ("enter", "")
-            if value == 0x7F: return ("backspace", "")
+            # 0x7F is DEL (most terminals' backspace); 0x08 is Ctrl-Backspace
+            # (^H, the classic stty erase) — both delete behind the cursor.
+            if value == 0x7F or value == 0x08: return ("backspace", "")
             if value == 0x01: return ("ctrl_a", "")
             if value == 0x05: return ("ctrl_e", "")
             if value == 0x15: return ("ctrl_u", "")
             if value == 0x0B: return ("ctrl_k", "")
             if value == 0x0C: return ("ctrl_l", "")
             if value == 0x06: return ("ctrl_f", "")
-            if value == 0x09 or value < 0x20: return ("ignore", "")
+            if value == 0x09: return ("tab", "")
+            if value < 0x20: return ("ignore", "")
             if value >= 0x80:
                 extra = 1 if value < 0xE0 else (2 if value < 0xF0 else 3)
                 buf = bytearray([value])
@@ -360,6 +377,20 @@ class LineEditor:
                     self.transient = False
                     buffer = buffer[:cursor] + data + buffer[cursor:]
                     cursor += len(data)
+                    nav["index"] = -1
+                    self.redraw(prompt, buffer, cursor)
+                    continue
+                if key == "tab":
+                    start = cursor
+                    while start > 0 and (buffer[start - 1].isalnum() or buffer[start - 1] == "_"):
+                        start -= 1
+                    word = buffer[start:cursor]
+                    if word and self.completions:
+                        candidates = self.completions() if callable(self.completions) else self.completions
+                        replacement, _matches = complete_prefix(word, candidates)
+                        if replacement != word:
+                            buffer = buffer[:start] + replacement + buffer[cursor:]
+                            cursor = start + len(replacement)
                     nav["index"] = -1
                     self.redraw(prompt, buffer, cursor)
                     continue

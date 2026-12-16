@@ -1,11 +1,16 @@
 import cmath
 import math
 import re
+import statistics
 from dataclasses import dataclass
 
 
 class EngineError(Exception):
-    pass
+    """Evaluation or parse error; optional column points at the offending token."""
+
+    def __init__(self, message, column=None):
+        super().__init__(message)
+        self.column = column
 
 @dataclass(frozen=True)
 class Num:
@@ -35,8 +40,15 @@ NUMBER = re.compile(r"0x[0-9a-fA-F_]+|0b[01_]+|0o[0-7_]+|(?:\d[\d_]*(?:\.[\d_]*)
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 OPS = "+-*/^%!(),="
 
-def tokenize(text):
+# Parser recursion guard: parentheses, calls, unary chains and implicit
+# multiplication nest Python frames (~2 per level); beyond this depth the
+# interpreter would raise RecursionError and crash the REPL instead of
+# reporting a clean error.
+MAX_PARSE_DEPTH = 200
+
+def tokenize_with_offsets(text):
     out = []
+    offsets = []
     i = 0
     while i < len(text):
         if text[i].isspace():
@@ -46,20 +58,34 @@ def tokenize(text):
             match = pattern.match(text, i)
             if match:
                 out.append((kind, match.group(0)))
+                offsets.append(i)
                 i = match.end()
                 break
         else:
             if text[i] in OPS:
                 out.append(("op", text[i]))
+                offsets.append(i)
                 i += 1
             else:
-                raise EngineError(f"unexpected character {text[i]!r}")
-    return out
+                raise EngineError(f"unexpected character {text[i]!r}", column=i + 1)
+    return out, offsets
+
+def tokenize(text):
+    return tokenize_with_offsets(text)[0]
 
 class Parser:
-    def __init__(self, tokens):
+    def __init__(self, tokens, offsets=None):
         self.tokens = tokens
+        self.offsets = offsets or []
         self.pos = 0
+        self.depth = 0
+
+    def column_at(self, index):
+        if not self.offsets:
+            return None
+        if index >= len(self.offsets):
+            return self.offsets[-1] + 1
+        return self.offsets[index] + 1
 
     def peek(self):
         return self.tokens[self.pos] if self.pos < len(self.tokens) else None
@@ -75,13 +101,22 @@ class Parser:
         node = self.parse_expression(0)
         if self.peek() is not None:
             value = self.peek()[1]
-            raise EngineError(f"unexpected token {value!r}")
+            raise EngineError(f"unexpected token {value!r}", column=self.column_at(self.pos))
         return node
 
     def parse_expression(self, rbp):
+        self.depth += 1
+        if self.depth > MAX_PARSE_DEPTH:
+            raise EngineError("expression nested too deeply", column=self.column_at(self.pos))
+        try:
+            return self._parse_expression(rbp)
+        finally:
+            self.depth -= 1
+
+    def _parse_expression(self, rbp):
         token = self.peek()
         if token is None:
-            raise EngineError("unexpected end of expression")
+            raise EngineError("unexpected end of expression", column=self.column_at(self.pos))
         node = self.nud(token)
         while True:
             token = self.peek()
@@ -118,8 +153,12 @@ class Parser:
     def nud(self, token):
         kind, value = token
         if kind == "number":
+            index = self.pos
             self.advance()
-            return Num(parse_number(value))
+            try:
+                return Num(parse_number(value))
+            except EngineError as exc:
+                raise EngineError(str(exc), column=self.column_at(index)) from exc
         if kind == "name":
             self.advance()
             if self.peek() and self.peek() == ("op", "("):
@@ -133,7 +172,7 @@ class Parser:
                             continue
                         break
                 if not self.peek() or self.peek() != ("op", ")"):
-                    raise EngineError("missing )")
+                    raise EngineError("missing )", column=self.column_at(self.pos))
                 self.advance()
                 return Call(value.lower(), tuple(args))
             return Var(value)
@@ -142,7 +181,7 @@ class Parser:
                 self.advance()
                 node = self.parse_expression(0)
                 if not self.peek() or self.peek() != ("op", ")"):
-                    raise EngineError("missing )")
+                    raise EngineError("missing )", column=self.column_at(self.pos))
                 self.advance()
                 return node
             if value == "-":
@@ -151,7 +190,7 @@ class Parser:
             if value == "+":
                 self.advance()
                 return self.parse_expression(15)
-        raise EngineError(f"unexpected token {value!r}")
+        raise EngineError(f"unexpected token {value!r}", column=self.column_at(self.pos))
 
 def parse_number(text):
     cleaned = text.replace("_", "")
@@ -195,7 +234,8 @@ BUILTIN_FUNCTIONS = {
     "ncr", "npr", "fact", "arg", "re", "im", "conj",
     "normpdf", "normcdf", "binompdf", "binomcdf", "poissonpdf", "poissoncdf",
     "logistic", "erf", "det2", "det3", "divcount", "totient",
-    "modpow", "floordiv", "ceildiv",
+    "modpow", "floordiv", "ceildiv", "atan2", "from_base",
+    "sum", "mean", "median", "variance", "stddev",
 }
 RESERVED = set(CONSTANTS) | BUILTIN_FUNCTIONS | {"ans"}
 
@@ -229,6 +269,8 @@ _TEMP = {"c": "c", "celsius": "c", "f": "f", "fahrenheit": "f", "k": "k", "kelvi
 def convert_unit(value, source, target):
     source = source.lower()
     target = target.lower()
+    if (source not in _TEMP and source not in UNIT_TABLE) or (target not in _TEMP and target not in UNIT_TABLE):
+        raise EngineError("unknown unit")
     if source == target:
         return value
     if source in _TEMP or target in _TEMP:
@@ -239,8 +281,6 @@ def convert_unit(value, source, target):
             raise EngineError("temperature is below absolute zero")
         kind = _TEMP[target]
         return celsius if kind == "c" else celsius * 9 / 5 + 32 if kind == "f" else celsius + 273.15
-    if source not in UNIT_TABLE or target not in UNIT_TABLE:
-        raise EngineError("unknown unit")
     source_category, source_factor = UNIT_TABLE[source]
     target_category, target_factor = UNIT_TABLE[target]
     if source_category != target_category:
@@ -341,6 +381,7 @@ class Context:
         self.vars[name] = value
 
     def set_function(self, name, params, body):
+        name = name.lower()
         if name in CONSTANTS:
             raise EngineError(f"{name} is a built-in constant")
         if name in BUILTIN_FUNCTIONS:
@@ -392,14 +433,33 @@ def _totient(number):
     return float(result)
 
 def _modpow(base, exponent, modulus):
-    base_i = int(finite_real(base, "modpow base"))
-    if abs(base_i) > 10**15:
-        raise EngineError("modpow base is out of range")
+    base_value = finite_real(base, "modpow base")
+    # Reject fractions instead of int()-truncating them: modpow(7.5, 3, 9)
+    # silently computing 7**3 mod 9 produces a plausible wrong answer.
+    if base_value != math.floor(base_value) or abs(base_value) > 10**15:
+        raise EngineError("modpow base must be an integer with |base| <= 10^15")
+    base_i = int(base_value)
     exp_i = _whole(exponent, "modpow exponent", 10**12)
     mod_i = _whole(modulus, "modpow modulus", 10**15)
     if mod_i == 0:
         raise EngineError("modpow modulus cannot be zero")
     return float(pow(base_i, exp_i, mod_i))
+
+def _from_base(digits, radix):
+    number = finite_real(digits, "from_base digits")
+    if number < 0 or number > 10**15 or number != math.floor(number):
+        raise EngineError("from_base digits must be a non-negative integer <= 10^15")
+    radix_value = finite_real(radix, "from_base radix")
+    if radix_value != math.floor(radix_value) or not 2 <= radix_value <= 10:
+        raise EngineError("from_base radix must be an integer between 2 and 10")
+    base = int(radix_value)
+    value = 0
+    for char in str(int(number)):
+        digit = int(char)
+        if digit >= base:
+            raise EngineError(f"from_base: digit {digit} is invalid in base {base}")
+        value = value * base + digit
+    return float(value)
 
 def _log_comb(n, r):
     try:
@@ -509,6 +569,8 @@ def call_function(node, ctx):
         raise
     except (ValueError, OverflowError) as exc:
         raise EngineError(str(exc)) from exc
+    except RecursionError as exc:
+        raise EngineError("recursion too deep") from exc
 
 def _call_function(node, ctx):
     values = [eval_node(arg, ctx) for arg in node.args]
@@ -537,6 +599,25 @@ def _call_function(node, ctx):
                     ctx.vars[param] = saved[param]
     if len(values) == 0:
         raise EngineError(f"{name} expects at least one argument")
+    # Exact-arity builtins: the C++ engine rejects extra arguments
+    # (sin(1,2) is an error there); silently ignoring them here made
+    # typos produce plausible wrong answers. Variadic (min/max/sum/mean/
+    # median/variance/stddev/gcd/lcm) and flexible (log, round) names are
+    # exempt — they validate their own counts below.
+    _UNARY = {
+        "sqrt", "cbrt", "sin", "cos", "tan", "asin", "acos", "atan",
+        "asinh", "acosh", "atanh", "log2", "ln", "exp", "abs", "floor",
+        "ceil", "sign", "isprime", "nextprime", "prevprime", "fact",
+        "arg", "re", "im", "conj", "logistic", "erf", "divcount", "totient",
+    }
+    _BINARY = {
+        "pow", "mod", "hypot", "ncr", "npr", "atan2", "floordiv",
+        "ceildiv", "from_base",
+    }
+    if name in _UNARY and len(values) != 1:
+        raise EngineError(f"{name} expects 1 argument")
+    if name in _BINARY and len(values) != 2:
+        raise EngineError(f"{name} expects 2 arguments")
     first = values[0]
     if is_real(first) and isinstance(first, complex):
         # Arithmetic can produce complex values with a zero imaginary part;
@@ -557,6 +638,10 @@ def _call_function(node, ctx):
         if not is_real(first): return cmath.acos(first)
         return to_angle(math.acos(first), ctx.angle) if -1 <= first <= 1 else _math_error("acos out of [-1, 1]")
     if name == "atan": return cmath.atan(first) if not is_real(first) else to_angle(math.atan(first), ctx.angle)
+    if name == "atan2":
+        y = finite_real(first, "atan2 argument")
+        x = finite_real(values[1], "atan2 argument")
+        return to_angle(math.atan2(y, x), ctx.angle)
     if name == "asinh": return cmath.asinh(first) if not is_real(first) else math.asinh(first)
     if name == "acosh":
         if not is_real(first): return cmath.acosh(first)
@@ -565,7 +650,19 @@ def _call_function(node, ctx):
         if not is_real(first): return cmath.atanh(first)
         return math.atanh(first) if -1 < first < 1 else _math_error("atanh out of (-1, 1)")
     if name == "log":
-        if not is_real(first): return cmath.log10(first)
+        if not is_real(first):
+            if len(values) > 1:
+                raise EngineError("log base needs a real argument")
+            return cmath.log10(first)
+        if len(values) > 1:
+            if len(values) != 2:
+                raise EngineError("log takes x, or x and a base")
+            base = finite_real(values[1], "log base")
+            if first <= 0:
+                return _math_error("log of non-positive number")
+            if base <= 0 or base == 1:
+                raise EngineError("log base must be positive and not 1")
+            return math.log(first) / math.log(base)
         return math.log10(first) if first > 0 else _math_error("log of non-positive number")
     if name == "log2":
         if not is_real(first): return cmath.log(first, 2)
@@ -581,7 +678,18 @@ def _call_function(node, ctx):
     if name == "abs": return abs(first)
     if name in ("floor", "ceil", "round"):
         value = finite_real(first, name)
-        return math.floor(value) if name == "floor" else math.ceil(value) if name == "ceil" else round(value)
+        if name == "floor":
+            return math.floor(value)
+        if name == "ceil":
+            return math.ceil(value)
+        if len(values) > 1:
+            if len(values) != 2:
+                raise EngineError("round takes x, or x and a digit count")
+            digits = finite_real(values[1], "round digits")
+            if digits != math.floor(digits) or abs(digits) > 100:
+                raise EngineError("round digits must be an integer with |digits| <= 100")
+            return round(value, int(digits))
+        return round(value)
     if name == "sign":
         if not is_real(first):
             return first / abs(first) if first != 0 else 0j
@@ -600,33 +708,45 @@ def _call_function(node, ctx):
         return min(finite_real(value, "min argument") for value in values)
     if name == "max":
         return max(finite_real(value, "max argument") for value in values)
+    if name in ("sum", "mean", "median", "variance", "stddev"):
+        data = [finite_real(value, f"{name} argument") for value in values]
+        if name == "sum":
+            return math.fsum(data)
+        if name == "mean":
+            return statistics.fmean(data)
+        if name == "median":
+            return float(statistics.median(data))
+        if name == "variance":
+            return statistics.pvariance(data)
+        return statistics.pstdev(data)
     if name == "clamp":
         if len(values) != 3:
             raise EngineError("clamp expects 3 arguments")
         low, high = finite_real(values[1], "clamp argument"), finite_real(values[2], "clamp argument")
         return min(max(finite_real(first, "clamp argument"), low), high)
     if name == "gcd":
-        if len(values) < 2:
-            raise EngineError("gcd expects 2 arguments")
-        a = finite_real(first, "gcd argument")
-        b = finite_real(values[1], "gcd argument")
-        return float(math.gcd(int(abs(a)), int(abs(b))))
+        # Variadic like the C++ engine; the old 2-arg form silently dropped
+        # extras and truncated fractions via int().
+        result = 0
+        for value in values:
+            result = math.gcd(result, _whole(value, "gcd argument"))
+        return float(result)
     if name == "lcm":
-        if len(values) < 2:
-            raise EngineError("lcm expects 2 arguments")
-        a = finite_real(first, "lcm argument")
-        b = finite_real(values[1], "lcm argument")
-        a, b = int(abs(a)), int(abs(b))
-        if not (a and b):
+        result = 1
+        zero = False
+        for value in values:
+            item = _whole(value, "lcm argument")
+            if item == 0:
+                zero = True
+                continue
+            result = result // math.gcd(result, item) * item
+        if zero:
             return 0.0
-        multiple = (a // math.gcd(a, b)) * b
         try:
-            return float(multiple)
+            return float(result)
         except OverflowError as exc:
             raise EngineError("lcm result too large") from exc
     if name == "pow":
-        if len(values) < 2:
-            raise EngineError("pow expects 2 arguments")
         try:
             result = first ** values[1]
         except OverflowError as exc:
@@ -638,20 +758,20 @@ def _call_function(node, ctx):
         return result
     if name == "mod":
         a = finite_real(first, "mod argument")
-        b = finite_real(values[1], "mod argument") if len(values) > 1 else 0
-        if len(values) < 2 or b == 0:
+        b = finite_real(values[1], "mod argument")
+        if b == 0:
             raise EngineError("mod expects a non-zero divisor")
         return a - b * math.floor(a / b)
     if name == "hypot":
-        if len(values) < 2:
-            raise EngineError("hypot expects 2 arguments")
         return math.hypot(finite_real(first, "hypot argument"), finite_real(values[1], "hypot argument"))
     if name == "ncr":
-        if len(values) < 2:
-            raise EngineError("ncr expects 2 arguments")
         first = finite_real(first, "ncr argument")
         second = finite_real(values[1], "ncr argument")
-        n, r = int(first), int(second)
+        # _whole rejects fractions (int() silently truncated ncr(5.9,2.9) to
+        # ncr(5,2)) and caps magnitude, matching the C++ engine's integer
+        # requirement; out-of-range r keeps the established 0.0 result.
+        n = _whole(first, "ncr argument")
+        r = _whole(second, "ncr argument")
         if not (0 <= r <= n):
             return 0.0
         if r == 0 or r == n:
@@ -667,11 +787,10 @@ def _call_function(node, ctx):
         except OverflowError as exc:
             raise EngineError("ncr result too large") from exc
     if name == "npr":
-        if len(values) < 2:
-            raise EngineError("npr expects 2 arguments")
         first = finite_real(first, "npr argument")
         second = finite_real(values[1], "npr argument")
-        n, r = int(first), int(second)
+        n = _whole(first, "npr argument")
+        r = _whole(second, "npr argument")
         if not (0 <= r <= n):
             return 0.0
         if r == 0:
@@ -757,7 +876,13 @@ def _call_function(node, ctx):
             total += term
         return min(1.0, max(0.0, total))
     if name == "logistic":
-        return 1 / (1 + math.exp(-finite_real(first, "logistic argument")))
+        x = finite_real(first, "logistic argument")
+        # Branch on sign so very negative x saturates to 0 instead of
+        # overflowing exp() ("math range error" from logistic(-1000)).
+        if x >= 0:
+            return 1 / (1 + math.exp(-x))
+        exp_x = math.exp(x)
+        return exp_x / (1 + exp_x)
     if name == "erf":
         return math.erf(finite_real(first, "erf argument"))
     if name == "det2":
@@ -775,6 +900,8 @@ def _call_function(node, ctx):
         return _divcount(first)
     if name == "totient":
         return _totient(first)
+    if name == "from_base":
+        return _from_base(first, values[1])
     if name == "modpow":
         if len(values) != 3:
             raise EngineError("modpow expects base, exponent and modulus")
@@ -794,10 +921,12 @@ def _call_function(node, ctx):
             raise EngineError("ceildiv by zero")
         return math.ceil(a / b)
     if name in ctx.vars:
-        result = ctx.get(name)
-        for value in values:
-            result *= value
-        return result
+        if len(values) != 1:
+            raise EngineError(
+                f"{name} is a variable, not a function; "
+                f"variable calls take exactly one argument, like {name}(2+1)"
+            )
+        return ctx.get(name) * values[0]
     raise EngineError(f"unknown function {name!r}")
 
 def _math_error(message):
@@ -816,7 +945,11 @@ FUNCTION_DEF = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*\(([^()]*)\)\s*=\s*(.+)$
 VARIABLE_ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$")
 
 def parse_expression(text):
-    return Parser(tokenize(text)).parse()
+    tokens, offsets = tokenize_with_offsets(text)
+    try:
+        return Parser(tokens, offsets).parse()
+    except RecursionError as exc:
+        raise EngineError("expression nested too deeply") from exc
 
 def eval_statements(text, ctx):
     results = []
@@ -858,6 +991,12 @@ def format_complex(value):
         return ("-" if value.imag < 0 else "") + im + "i"
     return re + sign + im + "i"
 
+# Integers up to 2**53 are exactly representable as IEEE 754 doubles, so a
+# full-digit rendering is lossless there. Above that, printing every digit
+# would claim precision the stored float does not have (e.g. 9199999999999999000
+# is really stored as ...998976), so large integers switch to scientific form.
+EXACT_INT_LIMIT = 2 ** 53
+
 def format_number(value):
     if isinstance(value, complex):
         return format_complex(value)
@@ -869,7 +1008,7 @@ def format_number(value):
         return "-inf"
     if value == 0:
         return "0"
-    if value == math.floor(value) and abs(value) < 9.2e18:
+    if value == math.floor(value) and abs(value) <= EXACT_INT_LIMIT:
         return str(int(value))
     text = format(value, ".12g")
     if "e" not in text and "E" not in text:
@@ -883,7 +1022,7 @@ def format_value(value, radix=10):
         value = value.real
     if not math.isfinite(value):
         return format_number(value)
-    if radix in (16, 2) and value == math.floor(value) and abs(value) < 9.2e18:
+    if radix in (16, 2) and value == math.floor(value) and abs(value) <= EXACT_INT_LIMIT:
         negative = value < 0
         number = int(abs(value))
         if radix == 16:

@@ -9,8 +9,10 @@ import tempfile
 
 from . import __version__
 from .engine import (
+    BUILTIN_FUNCTIONS,
     FUNCTION_DEF,
     RESERVED,
+    UNIT_TABLE,
     VARIABLE_ASSIGN,
     Context,
     EngineError,
@@ -22,6 +24,7 @@ from .engine import (
     format_value,
     is_finite,
     parse_expression,
+    split_statements,
 )
 from .lineedit import LineEditor
 from .theme import color, get_theme, theme_names
@@ -61,11 +64,19 @@ def load_config():
     path = config_path()
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(data, dict):
-            return data
     except (OSError, ValueError):
-        pass
-    return {"theme": "greenit", "angle": "rad", "mode": "dec"}
+        data = None
+    if not isinstance(data, dict):
+        return {"theme": "greenit", "angle": "rad", "mode": "dec"}
+    # A corrupted or hand-edited config must not steer the engine: unknown
+    # angle/mode values silently became "radians/decimal" only by luck, so
+    # normalize anything outside the known sets back to the default.
+    config = dict(data)
+    if config.get("angle") not in ("rad", "deg", "grad"):
+        config["angle"] = "rad"
+    if config.get("mode") not in ("dec", "hex", "bin", "sci"):
+        config["mode"] = "dec"
+    return config
 
 def save_config(config):
     path = config_path()
@@ -206,9 +217,11 @@ def parse_plot_spec(rest):
             pass
     candidates.append((rest, -10.0, 10.0))
     for expression, minimum, maximum in candidates:
-        funcs = split_top_level(expression)[:3]
+        funcs = split_top_level(expression)
         if not funcs:
             continue
+        if len(funcs) > 3:
+            raise EngineError("plot supports at most 3 expressions")
         try:
             for func in funcs:
                 parse_expression(func)
@@ -279,7 +292,12 @@ Usage:
   pythonator --convert 5 km mi
 
 Commands:
-  help                  show this help
+{COMMANDS_HELP}
+Tip: press Tab to complete function, variable and command names.
+More help: help commands · help functions · help units · help examples
+"""
+
+COMMANDS_HELP = """  help [topic]         show help; topics: commands, functions, units, examples
   vars                  list variables
   funcs                 list user functions
   reset                 clear user variables and functions
@@ -298,13 +316,82 @@ Commands:
   factorize <n>         prime factorization of n
   table <expr> [a b]     evaluate f(x) across a range
   plot <expr> [a b]      ASCII plot across a range
-  complex               use i, arg(), re(), im(), conj()
-  normpdf(x,m,s)        normal density; normcdf(x,m,s) normal CDF
-  binomcdf(k,n,p)       cumulative binomial; poissoncdf(k,lambda) Poisson CDF
-  det2/det3             small-matrix determinants; modpow modular exponentiation
   version               show version
   exit, quit, q          leave Pythonator
 """
+
+FUNCTION_GROUPS = (
+    ("Trigonometry", ("sin", "cos", "tan", "asin", "acos", "atan", "atan2", "asinh", "acosh", "atanh"),
+     "arguments and results follow the `angle` command (rad, deg, grad); atan2(y, x)"),
+    ("Logarithms and exponents", ("log", "log2", "ln", "exp", "pow", "modpow"),
+     "log(x) is base 10, log(x, base) any base, ln is natural; modpow(base, exponent, modulus)"),
+    ("Rounding, integers and number theory", ("floor", "ceil", "round", "abs", "sign", "mod", "floordiv", "ceildiv", "gcd", "lcm", "isprime", "nextprime", "prevprime", "divcount", "totient", "from_base"),
+     "round(x) or round(x, digits); from_base(digits, radix) reads a 0-9 digit string in radix 2-10, e.g. from_base(1010, 2) = 10"),
+    ("Combinatorics", ("fact", "ncr", "npr"), "factorial, combinations, permutations"),
+    ("Statistics", ("min", "max", "mean", "median", "sum", "variance", "stddev", "clamp", "normpdf", "normcdf", "binompdf", "binomcdf", "poissonpdf", "poissoncdf", "logistic", "erf"),
+     "mean/median/variance/stddev accept any number of values; variance and stddev are population measures"),
+    ("Complex numbers", ("arg", "re", "im", "conj", "hypot"), "use the constant i, e.g. sqrt(-4) = 2i"),
+    ("Matrices", ("det2", "det3"), "small determinants, rows first"),
+)
+
+UNIT_CATEGORY_NAMES = {
+    0: "length", 1: "mass", 2: "speed", 3: "volume", 4: "area",
+    5: "data", 6: "time", 7: "energy", 8: "pressure", 9: "angle",
+}
+
+def functions_help():
+    covered = set()
+    lines = ["Built-in functions:"]
+    for title, names, note in FUNCTION_GROUPS:
+        covered.update(names)
+        lines.append(f"  {title}:")
+        lines.append("    " + ", ".join(sorted(names)))
+        lines.append(f"    {note}")
+    extra = sorted(BUILTIN_FUNCTIONS - covered)
+    if extra:
+        lines.append("  Other:")
+        lines.append("    " + ", ".join(extra))
+    return "\n".join(lines) + "\n"
+
+def units_help():
+    lines = ["Unit conversion: units <value> <from> <to>, or pythonator --convert <value> <from> <to>", "Units by category:"]
+    groups = {}
+    for unit, (category, _) in UNIT_TABLE.items():
+        groups.setdefault(category, []).append(unit)
+    for category in sorted(groups):
+        lines.append(f"  {UNIT_CATEGORY_NAMES[category]}: " + " ".join(sorted(groups[category])))
+    lines.append("  temperature: c celsius f fahrenheit k kelvin")
+    return "\n".join(lines) + "\n"
+
+EXAMPLES_HELP = """Examples:
+  2+3*4                  14
+  200+10%                220 (postfix percent)
+  5!                     120
+  0x1f  0b1011  0o17     hexadecimal, binary, octal literals
+  1_000*2                underscores group digits
+  f(x)=x^2+1; f(3)       user functions
+  x=4; 2x                variables and implicit multiplication
+  sqrt(-4)               2i
+  angle deg; sin(30)     0.5 (angle command sets the unit)
+  mean(2, 4, 4, 4, 5)    3.8
+  from_base(1010, 2)     10
+  log(8, 2)              3 (log with an explicit base)
+  units 5 km mi          or: pythonator --convert 5 km mi
+  plot sin(x), cos(x)    ASCII plot
+"""
+
+HELP_TOPICS = {
+    "commands": COMMANDS_HELP,
+    "functions": functions_help(),
+    "units": units_help(),
+    "examples": EXAMPLES_HELP,
+}
+
+COMMAND_NAMES = (
+    "help", "version", "about", "clear", "tea", "vars", "funcs", "reset", "del",
+    "theme", "angle", "mode", "ms", "mr", "mc", "m+", "m-", "stats", "units",
+    "primes", "factorize", "table", "plot", "explain", "exit", "quit", "q",
+)
 
 def banner_rows():
     rows = [row.rstrip() for row in BANNER.strip("\n").splitlines()]
@@ -372,9 +459,10 @@ def print_transient(theme, line):
     sys.stdout.write("\r\033[K" + text + "\n")
     sys.stdout.flush()
 
-def print_error(theme, line, error, column=1):
+def print_error(theme, line, error, column=None):
     print(paint(theme.prompt, line))
-    print(" " * max(0, column - 1) + paint(theme.error, "^"))
+    if column:
+        print(" " * (column - 1) + paint(theme.error, "^"))
     print(paint(theme.error, str(error)))
 
 def run_repl():
@@ -384,6 +472,9 @@ def run_repl():
     context.angle = config.get("angle", "rad")
     context.radix = radix_for_mode(config.get("mode", "dec"))
     editor = LineEditor(history_path())
+    def completion_candidates():
+        return sorted(set(BUILTIN_FUNCTIONS) | set(context.vars) | set(COMMAND_NAMES))
+    editor.completions = completion_candidates
     error_flash = False
     print_banner(theme)
     print(
@@ -408,7 +499,12 @@ def run_repl():
         if command in ("exit", "quit", "q"):
             break
         if command == "help":
-            print(help_text(__version__), end="")
+            if not rest:
+                print(help_text(__version__), end="")
+            elif rest.lower() in HELP_TOPICS:
+                print(HELP_TOPICS[rest.lower()], end="")
+            else:
+                print(paint(theme.error, f"unknown help topic {rest!r}; topics: " + ", ".join(sorted(HELP_TOPICS))))
             continue
         if command == "version" or command == "about":
             print(paint(theme.prompt, f"pythonator {__version__}", bold=True))
@@ -521,13 +617,13 @@ def run_repl():
                     ("count", len(values)),
                     ("min", min(values)),
                     ("max", max(values)),
-                    ("sum", sum(values)),
+                    ("sum", math.fsum(values)),
                     ("mean", statistics.fmean(values)),
                     ("median", statistics.median(values)),
                     ("stddev", statistics.pstdev(values)),
                 ):
                     text = str(value) if label == "count" else format_number(value)
-                    print(paint(theme.hint, f"{label:<6}") + paint(theme.result, text))
+                    print(paint(theme.hint, f"{label:<7}") + paint(theme.result, text))
             except EngineError as exc:
                 print(paint(theme.error, str(exc)))
             except OverflowError:
@@ -540,6 +636,8 @@ def run_repl():
                 continue
             try:
                 value = float(parts[0])
+                if not math.isfinite(value):
+                    raise EngineError("value must be finite")
                 result = convert_unit(value, parts[1], parts[2])
                 print(paint(theme.result, f"{format_number(value)} {parts[1]} = {format_number(result)} {parts[2]}"))
             except ValueError:
@@ -550,28 +648,40 @@ def run_repl():
         if command == "primes":
             try:
                 n = int(float(rest or "100"))
-                if n < 2:
-                    print(paint(theme.error, "primes needs n >= 2"))
-                    continue
-                n = min(n, 1000)
-                primes = [value for value in range(2, n + 1) if all(value % d for d in range(2, int(math.sqrt(value)) + 1))]
-                print(paint(theme.result, " ".join(str(value) for value in primes)))
             except (ValueError, OverflowError):
                 print(paint(theme.error, "primes [n]"))
+                continue
+            if n < 2:
+                print(paint(theme.error, "primes needs n >= 2"))
+                continue
+            if n > 1000:
+                print(paint(theme.hint, "note: only primes up to 1000 are listed"))
+                n = 1000
+            primes = [value for value in range(2, n + 1) if all(value % d for d in range(2, int(math.sqrt(value)) + 1))]
+            print(paint(theme.result, " ".join(str(value) for value in primes)))
             continue
         if command == "factorize":
             try:
-                n = int(float(rest))
-                if n == 0:
-                    print(paint(theme.error, "factorize expects n != 0"))
+                value = float(rest)
+                if not math.isfinite(value):
+                    raise ValueError(rest)
+                if value != math.floor(value):
+                    print(paint(theme.error, "factorize expects an integer"))
                     continue
-                if abs(n) > 10**12:
-                    print(paint(theme.error, "factorize supports |n| <= 10^12"))
-                    continue
-                factors = prime_factors(n)
-                print(paint(theme.result, f"{n} = " + " × ".join(str(factor) for factor in factors)))
+                n = int(value)
             except (ValueError, OverflowError):
                 print(paint(theme.error, "factorize <n>"))
+                continue
+            if n == 0:
+                print(paint(theme.error, "factorize expects n != 0"))
+                continue
+            if abs(n) > 10**12:
+                print(paint(theme.error, "factorize supports |n| <= 10^12"))
+                continue
+            factors = prime_factors(n)
+            if not factors:
+                factors = [1]
+            print(paint(theme.result, f"{n} = " + " × ".join(str(factor) for factor in factors)))
             continue
         if command == "table":
             try:
@@ -614,7 +724,8 @@ def run_repl():
                 print(paint(theme.result, "= " + format_value(value, context.radix)))
         except EngineError as exc:
             error_flash = True
-            print_error(theme, line, exc)
+            column = exc.column if len(split_statements(line)) == 1 else None
+            print_error(theme, line, exc, column)
     save_config(config)
     print()
 
@@ -634,7 +745,6 @@ def main(argv=None):
         print(f"pythonator {__version__}")
         return 0
     if args.list_functions:
-        from .engine import BUILTIN_FUNCTIONS
         print("built-in functions: " + ", ".join(sorted(BUILTIN_FUNCTIONS)))
         return 0
     if unknown:
@@ -646,6 +756,8 @@ def main(argv=None):
         raw, source, target = args.convert
         try:
             value = float(raw)
+            if not math.isfinite(value):
+                raise EngineError("value must be finite")
             result = convert_unit(value, source, target)
         except ValueError:
             print("pythonator: --convert needs a numeric value", file=sys.stderr)
@@ -677,7 +789,8 @@ def main(argv=None):
                 print(json.dumps({"expression": args.expression, "error": str(exc)}, separators=(",", ":")))
                 return 0
             print(args.expression)
-            print("^")
+            if exc.column is not None and len(split_statements(args.expression)) == 1:
+                print(" " * (exc.column - 1) + "^")
             print(str(exc))
             return 0
     if args.json:

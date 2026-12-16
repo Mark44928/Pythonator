@@ -41,9 +41,6 @@ def get_theme(name):
 def theme_names():
     return [theme.name for theme in ALL_THEMES]
 
-def rgb(value):
-    return value
-
 def color(value, text, bold=False, dim=False, italic=False):
     if not text:
         return ""

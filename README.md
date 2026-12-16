@@ -6,11 +6,7 @@
 
 **Dependency-free Python rewrite of Plusalator — Qalculate-style calculator REPL and `--eval` CLI. Pure stdlib.**
 
-Implicit multiplication, percent postfix, factorial, hex/bin/oct, user functions, constants, angle units, memory, plots, and more. No `eval()`. No dependencies.
-
-<!-- screenshots -->
-
-## Screenshots
+Implicit multiplication, percent postfix, factorial, hex/bin/oct, user functions, constants, angle units, memory, statistics (`mean`, `median`, `variance`, `stddev`, `sum`), base conversion (`from_base`), unit conversion, plots, tab completion, and more. No `eval()`. No dependencies.
 
 ![Pythonator REPL](docs/screenshot-term.png)
 
@@ -35,8 +31,20 @@ Headless:
 pythonator --eval "2+3*4"
 pythonator --eval "sqrt(16)"
 pythonator --eval "200+10%"
+pythonator --eval "mean(2, 4, 4, 4, 5)"
+pythonator --eval "log(8, 2)"
+pythonator --eval "from_base(1010, 2)"
 pythonator --convert 5 km mi
+pythonator --list-functions
 ```
+
+## REPL conveniences
+
+- **Tab completion** for built-in functions, variable names, and commands.
+- **Persistent history** across sessions: ↑/↓ search by prefix, → accepts the ghost suggestion.
+- **Help topics**: `help commands`, `help functions`, `help units`, `help examples`.
+- **Errors point at the token**: a caret `^` marks the offending character on syntax errors.
+- Large integers beyond 2^53 print in scientific notation, so output never claims precision the stored double does not have.
 
 ## Screenshots
 
