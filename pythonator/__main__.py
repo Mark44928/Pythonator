@@ -287,6 +287,7 @@ def help_text(version):
     return f"""Pythonator {version} — a dependency-free Python calculator REPL
 Usage:
   pythonator
+  pythonator --tui              Textual TUI edition (optional 'tui' extra)
   pythonator --eval "2+3*4"
   pythonator --eval "sqrt(16)" --json
   pythonator --convert 5 km mi
@@ -729,6 +730,16 @@ def run_repl():
     save_config(config)
     print()
 
+def launch_tui(config):
+    # Imported lazily so the CLI never requires Textual at parse time; the
+    # soft-import guard and its install hint live in tui.run().
+    from .tui import run
+    return run(
+        angle=config.get("angle", "rad"),
+        radix=radix_for_mode(config.get("mode", "dec")),
+        theme_name=config.get("theme", "greenit"),
+    )
+
 def main(argv=None):
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--eval", dest="expression")
@@ -737,6 +748,7 @@ def main(argv=None):
     parser.add_argument("--help", "-h", action="store_true")
     parser.add_argument("--version", "-V", "-v", action="store_true")
     parser.add_argument("--list-functions", action="store_true", help="list built-in functions and exit")
+    parser.add_argument("--tui", action="store_true", help="launch the Textual TUI (optional extra)")
     args, unknown = parser.parse_known_args(argv)
     if args.help:
         print(help_text(__version__), end="")
@@ -750,6 +762,8 @@ def main(argv=None):
     if unknown:
         print(f"pythonator: unknown option: {unknown[0]}", file=sys.stderr)
         return 2
+    if args.tui:
+        return launch_tui(load_config())
     if args.convert:
         config = load_config()
         theme = get_theme(config.get("theme", "greenit"))

@@ -15,5 +15,9 @@ keywords = ["calculator", "cli", "repl", "termux"]
 [project.scripts]
 pythonator = "pythonator.__main__:main"
 
+[project.optional-dependencies]
+# The engine, REPL and --eval are stdlib-only; the TUI is an optional extra.
+tui = ["textual>=1.0"]
+
 [tool.setuptools.packages.find]
 include = ["pythonator*"]

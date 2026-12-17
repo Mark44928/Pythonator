@@ -46,6 +46,26 @@ pythonator --list-functions
 - **Errors point at the token**: a caret `^` marks the offending character on syntax errors.
 - Large integers beyond 2^53 print in scientific notation, so output never claims precision the stored double does not have.
 
+## TUI edition
+
+A focused Textual calculator screen — a scrollable history of expressions and results, a large result line, and an expression input. It is an **optional extra**: the engine, REPL, and `--eval` stay pure stdlib, and the TUI soft-imports Textual, so a missing install prints a clean hint instead of a traceback.
+
+```bash
+pip install 'pythonator[tui]'   # installs Textual (textual>=1.0)
+pythonator --tui                 # or: python -m pythonator --tui
+```
+
+The TUI reuses the same engine as the REPL, so variables, user functions, `ans`, implicit multiplication, percent, angle/mode, and the saved theme all behave identically. REPL-only commands (`help`, `units`, `plot`, `table`, memory, tab completion, persistent history) are out of scope here — type an expression and press Enter.
+
+| Key | Action |
+|---|---|
+| `Enter` | evaluate the expression |
+| `↑` / `↓` | recall the previous / next expression from this session's history |
+| `Ctrl+L` | clear the history display (variables and `ans` are kept) |
+| `Ctrl+Q` | quit |
+
+`tests/tui_smoke.py` drives the app headlessly and is part of `make check`; it skips with a notice when Textual is not installed, so the suite stays green on stdlib-only machines.
+
 ## Screenshots
 
 <img src="docs/screenshot-cli.png" width="640" alt="Pythonator CLI screenshot">
