@@ -34,12 +34,12 @@ except ImportError:
     HAVE_TEXTUAL = False
 
 
-def run(angle="rad", radix=10, theme_name="greenit"):
+def run(angle="rad", radix=10, theme_name="greenit", fluffless=False):
     """Launch the calculator screen; exit 1 with an install hint without Textual."""
     if not HAVE_TEXTUAL:
         print(MISSING_TEXTUAL_MESSAGE, file=sys.stderr)
         raise SystemExit(1)
-    PythonatorApp(angle=angle, radix=radix, theme_name=theme_name).run()
+    PythonatorApp(angle=angle, radix=radix, theme_name=theme_name, fluffless=fluffless).run()
 
 
 if HAVE_TEXTUAL:
@@ -55,25 +55,36 @@ if HAVE_TEXTUAL:
         IDLE_RESULT = "type an expression, press enter to calculate"
 
         CSS = """
+        Screen {
+            background: $surface;
+        }
         #title {
-            height: 1;
+            height: 2;
             content-align: center middle;
             color: $py-accent;
             text-style: bold;
+            border-bottom: solid $py-rule;
         }
         #history {
             height: 1fr;
             border: round $py-rule;
-            padding: 0 1;
+            padding: 1 2;
+            background: $surface;
         }
         #result {
             height: 3;
+            border: round $py-rule;
             content-align: center middle;
-            color: $py-hint;
+            color: $py-result;
             text-style: bold;
+            margin-top: 1;
+            background: $panel;
         }
         #promptline {
             height: 3;
+            border: round $py-rule;
+            padding: 0 1;
+            margin-top: 1;
         }
         #prompt {
             width: auto;
@@ -84,6 +95,38 @@ if HAVE_TEXTUAL:
         }
         #input {
             width: 1fr;
+            border: none;
+            background: transparent;
+        }
+        #hint {
+            height: 1;
+            content-align: center middle;
+            color: $py-hint;
+        }
+        .fluffless #title, .fluffless #hint, .fluffless Footer {
+            display: none;
+        }
+        .fluffless #history {
+            border: none;
+            padding: 0;
+            background: transparent;
+        }
+        .fluffless #result {
+            border: none;
+            height: 2;
+            background: transparent;
+            color: $text;
+            text-style: none;
+        }
+        .fluffless #promptline {
+            border: none;
+            padding: 0;
+            margin-top: 0;
+            height: 2;
+        }
+        .fluffless #prompt {
+            color: $text;
+            text-style: none;
         }
         """
 
@@ -94,10 +137,11 @@ if HAVE_TEXTUAL:
             Binding("ctrl+q", "quit", "quit"),
         ]
 
-        def __init__(self, angle="rad", radix=10, theme_name="greenit"):
+        def __init__(self, angle="rad", radix=10, theme_name="greenit", fluffless=False):
             # App.__init__ builds the stylesheet via get_css_variables(), so
             # the theme must exist before super().__init__() runs.
             self.py_theme = get_theme(theme_name)
+            self.fluffless = bool(fluffless)
             self.context = Context()
             self.context.angle = angle
             self.context.radix = radix
@@ -124,11 +168,14 @@ if HAVE_TEXTUAL:
             yield RichLog(id="history", markup=False, wrap=True, min_width=0)
             yield Static(self.IDLE_RESULT, id="result")
             with Horizontal(id="promptline"):
-                yield Static("⟨ py ⟩ ➤", id="prompt")
-                yield Input(placeholder="expression — enter to evaluate", id="input")
+                yield Static(">" if self.fluffless else "⟨ py ⟩ ➤", id="prompt")
+                yield Input(placeholder="" if self.fluffless else "expression — enter to evaluate", id="input")
+            yield Static("enter calculate · ↑↓ history · ctrl+l clear · ctrl+q quit", id="hint")
             yield Footer()
 
         def on_mount(self):
+            if self.fluffless:
+                self.add_class("fluffless")
             self.query_one("#input", Input).focus()
 
         @on(Input.Submitted)
@@ -153,12 +200,12 @@ if HAVE_TEXTUAL:
             if value is not None:
                 rendered = f"= {format_value(value, self.context.radix)}"
                 self._log(rendered, self.py_theme.result)
-                self.query_one("#result", Static).update(
-                    Text(rendered, style=f"bold {hex_color(self.py_theme.result)}")
-                )
+                style = "" if self.fluffless else f"bold {hex_color(self.py_theme.result)}"
+                self.query_one("#result", Static).update(Text(rendered, style=style))
 
         def _log(self, content, rgb):
-            self.query_one("#history", RichLog).write(Text(content, style=hex_color(rgb)))
+            style = "" if self.fluffless else hex_color(rgb)
+            self.query_one("#history", RichLog).write(Text(content, style=style))
 
         def _show_error(self, text, exc):
             # Mirrors the REPL: a caret under the offending token for single
@@ -167,9 +214,8 @@ if HAVE_TEXTUAL:
             if column:
                 self._log(" " * (column - 1) + "^", self.py_theme.error)
             self._log(str(exc), self.py_theme.error)
-            self.query_one("#result", Static).update(
-                Text(str(exc), style=f"bold {hex_color(self.py_theme.error)}")
-            )
+            style = "" if self.fluffless else f"bold {hex_color(self.py_theme.error)}"
+            self.query_one("#result", Static).update(Text(str(exc), style=style))
 
         def action_recall_previous(self):
             if not self.history_lines:

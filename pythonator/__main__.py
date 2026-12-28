@@ -38,7 +38,11 @@ BANNER = r"""
        |___/
 """
 
+FLUFFLESS = False
+
 def color_enabled():
+    if FLUFFLESS:
+        return False
     if os.environ.get("NO_COLOR"):
         return False
     if os.environ.get("FORCE_COLOR"):
@@ -67,7 +71,7 @@ def load_config():
     except (OSError, ValueError):
         data = None
     if not isinstance(data, dict):
-        return {"theme": "greenit", "angle": "rad", "mode": "dec"}
+        return {"theme": "greenit", "angle": "rad", "mode": "dec", "fluffless": False}
     # A corrupted or hand-edited config must not steer the engine: unknown
     # angle/mode values silently became "radians/decimal" only by luck, so
     # normalize anything outside the known sets back to the default.
@@ -76,6 +80,7 @@ def load_config():
         config["angle"] = "rad"
     if config.get("mode") not in ("dec", "hex", "bin", "sci"):
         config["mode"] = "dec"
+    config["fluffless"] = config.get("fluffless") is True
     return config
 
 def save_config(config):
@@ -288,6 +293,7 @@ def help_text(version):
 Usage:
   pythonator
   pythonator --tui              Textual TUI edition (optional 'tui' extra)
+  pythonator --fluffless        plain REPL/TUI without rich visuals
   pythonator --eval "2+3*4"
   pythonator --eval "sqrt(16)" --json
   pythonator --convert 5 km mi
@@ -304,6 +310,7 @@ COMMANDS_HELP = """  help [topic]         show help; topics: commands, functions
   reset                 clear user variables and functions
   del <name>            delete a variable or function
   theme [name]          list themes or set the active theme
+  fluffless on|off      plain output without colours, banner, rules or TUI chrome
   angle rad|deg|grad    set the angle unit
   mode dec|hex|bin|sci  set the output radix
   ms [expr]             store in memory
@@ -390,7 +397,7 @@ HELP_TOPICS = {
 
 COMMAND_NAMES = (
     "help", "version", "about", "clear", "tea", "vars", "funcs", "reset", "del",
-    "theme", "angle", "mode", "ms", "mr", "mc", "m+", "m-", "stats", "units",
+    "theme", "fluffless", "angle", "mode", "ms", "mr", "mc", "m+", "m-", "stats", "units",
     "primes", "factorize", "table", "plot", "explain", "exit", "quit", "q",
 )
 
@@ -436,6 +443,8 @@ def rule_line(theme, context):
     print("".join(parts) + "  " + paint(theme.hint, status, dim=True))
 
 def prompt_text(theme, error_flash):
+    if FLUFFLESS:
+        return "> "
     bracket = paint(theme.accent, "⟨", bold=True)
     name = paint(theme.hint, "py", italic=True)
     close = paint(theme.accent, "⟩")
@@ -444,6 +453,8 @@ def prompt_text(theme, error_flash):
     return f"{bracket} {name} {close} {arrow} "
 
 def transient_prompt(theme):
+    if FLUFFLESS:
+        return ""
     return (
         paint(theme.hint, "⟨", dim=True)
         + " "
@@ -456,6 +467,10 @@ def transient_prompt(theme):
     )
 
 def print_transient(theme, line):
+    if FLUFFLESS:
+        sys.stdout.write(line + "\n")
+        sys.stdout.flush()
+        return
     text = paint(theme.hint, "⟨ ·· ⟩ ➤ " + line, dim=True)
     sys.stdout.write("\r\033[K" + text + "\n")
     sys.stdout.flush()
@@ -466,8 +481,11 @@ def print_error(theme, line, error, column=None):
         print(" " * (column - 1) + paint(theme.error, "^"))
     print(paint(theme.error, str(error)))
 
-def run_repl():
-    config = load_config()
+def run_repl(config=None):
+    global FLUFFLESS
+    if config is None:
+        config = load_config()
+    FLUFFLESS = bool(config.get("fluffless") or os.environ.get("PYTHONATOR_FLUFFLESS") == "1")
     theme = get_theme(config.get("theme", "greenit"))
     context = Context()
     context.angle = config.get("angle", "rad")
@@ -477,14 +495,16 @@ def run_repl():
         return sorted(set(BUILTIN_FUNCTIONS) | set(context.vars) | set(COMMAND_NAMES))
     editor.completions = completion_candidates
     error_flash = False
-    print_banner(theme)
-    print(
-        paint(theme.hint, "Tip: type ")
-        + paint(theme.prompt, "help", bold=True)
-        + paint(theme.hint, " for commands, or enter an expression to calculate.")
-    )
+    if not FLUFFLESS:
+        print_banner(theme)
+        print(
+            paint(theme.hint, "Tip: type ")
+            + paint(theme.prompt, "help", bold=True)
+            + paint(theme.hint, " for commands, or enter an expression to calculate.")
+        )
     while True:
-        rule_line(theme, context)
+        if not FLUFFLESS:
+            rule_line(theme, context)
         editor.transient_prompt = transient_prompt(theme)
         line = editor.edit(prompt_text(theme, error_flash))
         error_flash = False
@@ -511,14 +531,15 @@ def run_repl():
             print(paint(theme.prompt, f"pythonator {__version__}", bold=True))
             continue
         if command == "clear":
-            sys.stdout.write("\033[2J\033[H")
-            sys.stdout.flush()
-            print_banner(theme)
-            print(
-                paint(theme.hint, "Tip: type ")
-                + paint(theme.prompt, "help", bold=True)
-                + paint(theme.hint, " for commands, or enter an expression to calculate.")
-            )
+            if not FLUFFLESS:
+                sys.stdout.write("\033[2J\033[H")
+                sys.stdout.flush()
+                print_banner(theme)
+                print(
+                    paint(theme.hint, "Tip: type ")
+                    + paint(theme.prompt, "help", bold=True)
+                    + paint(theme.hint, " for commands, or enter an expression to calculate.")
+                )
             continue
         if command == "tea":
             print(paint(theme.prompt, "HTTP 418 — I'm a teapot. The calculator declines to brew."))
@@ -549,6 +570,20 @@ def run_repl():
                         print(paint(theme.hint, f"deleted {rest}"))
                     else:
                         print(paint(theme.error, f"no such variable or function: {rest}"))
+            continue
+        if command == "fluffless":
+            if rest.lower() in ("on", "true", "1"):
+                FLUFFLESS = True
+                config["fluffless"] = True
+                save_config(config)
+                print("fluffless on")
+            elif rest.lower() in ("off", "false", "0"):
+                FLUFFLESS = False
+                config["fluffless"] = False
+                save_config(config)
+                print("fluffless off")
+            else:
+                print("fluffless " + ("on" if FLUFFLESS else "off"))
             continue
         if command == "theme":
             if not rest:
@@ -738,6 +773,7 @@ def launch_tui(config):
         angle=config.get("angle", "rad"),
         radix=radix_for_mode(config.get("mode", "dec")),
         theme_name=config.get("theme", "greenit"),
+        fluffless=bool(config.get("fluffless")),
     )
 
 def main(argv=None):
@@ -749,6 +785,7 @@ def main(argv=None):
     parser.add_argument("--version", "-V", "-v", action="store_true")
     parser.add_argument("--list-functions", action="store_true", help="list built-in functions and exit")
     parser.add_argument("--tui", action="store_true", help="launch the Textual TUI (optional extra)")
+    parser.add_argument("--fluffless", action="store_true", help="plain REPL/TUI without rich visuals")
     args, unknown = parser.parse_known_args(argv)
     if args.help:
         print(help_text(__version__), end="")
@@ -762,6 +799,12 @@ def main(argv=None):
     if unknown:
         print(f"pythonator: unknown option: {unknown[0]}", file=sys.stderr)
         return 2
+    if args.fluffless:
+        config = load_config()
+        config["fluffless"] = True
+        if args.tui:
+            return launch_tui(config)
+        return run_repl(config)
     if args.tui:
         return launch_tui(load_config())
     if args.convert:
