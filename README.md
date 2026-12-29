@@ -4,9 +4,9 @@
 [![Pages](https://github.com/Mark44928/Pythonator/actions/workflows/pages.yml/badge.svg)](https://github.com/Mark44928/Pythonator/actions/workflows/pages.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-**Dependency-free Python rewrite of Plusalator — Qalculate-style calculator REPL and `--eval` CLI. Pure stdlib.**
+**A dependency-free Python rewrite of Plusalator: a Qalculate-style calculator REPL and `--eval` CLI, built on the standard library alone.**
 
-Implicit multiplication, percent postfix, factorial, hex/bin/oct, user functions, constants, angle units, memory, statistics (`mean`, `median`, `variance`, `stddev`, `sum`), base conversion (`from_base`), unit conversion, plots, tab completion, and more. No `eval()`. No dependencies.
+It covers implicit multiplication, percent postfix, factorial, hex/bin/oct, user functions, constants, angle units, memory, statistics (`mean`, `median`, `variance`, `stddev`, `sum`), base conversion (`from_base`), unit conversion, plots and tab completion. There is no `eval()` call and no third-party dependency.
 
 ![Pythonator REPL](docs/screenshot-term.png)
 
@@ -19,7 +19,7 @@ bash install.sh
 pythonator
 ```
 
-Or without installing:
+Or skip the install:
 
 ```bash
 python -m pythonator
@@ -40,22 +40,22 @@ pythonator --list-functions
 
 ## REPL conveniences
 
-- **Tab completion** for built-in functions, variable names, and commands.
-- **Persistent history** across sessions: ↑/↓ search by prefix, → accepts the ghost suggestion.
+- **Tab completion** for built-in functions, variable names and commands.
+- **Persistent history** between sessions: ↑/↓ search by prefix, → accepts the ghost suggestion.
 - **Help topics**: `help commands`, `help functions`, `help units`, `help examples`.
-- **Errors point at the token**: a caret `^` marks the offending character on syntax errors.
-- Large integers beyond 2^53 print in scientific notation, so output never claims precision the stored double does not have.
+- **Errors point at the token**: on a syntax error a caret `^` marks the offending character.
+- Integers past 2^53 print in scientific notation, so the output never claims precision the stored double does not have.
 
 ## TUI edition
 
-A focused Textual calculator screen — a scrollable history of expressions and results, a large result line, and an expression input. It is an **optional extra**: the engine, REPL, and `--eval` stay pure stdlib, and the TUI soft-imports Textual, so a missing install prints a clean hint instead of a traceback.
+One focused Textual screen: a scrollable history of expressions and results, a large result line and an expression input. It ships as an **optional extra**. The engine, REPL and `--eval` stay pure stdlib, and the TUI soft-imports Textual, so a missing install prints a clean hint instead of a traceback.
 
 ```bash
 pip install 'pythonator[tui]'   # installs Textual (textual>=1.0)
 pythonator --tui                 # or: python -m pythonator --tui
 ```
 
-The TUI reuses the same engine as the REPL, so variables, user functions, `ans`, implicit multiplication, percent, angle/mode, and the saved theme all behave identically. REPL-only commands (`help`, `units`, `plot`, `table`, memory, tab completion, persistent history) are out of scope here — type an expression and press Enter.
+The TUI runs the same engine as the REPL, so variables, user functions, `ans`, implicit multiplication, percent, angle/mode and the saved theme all behave identically. REPL-only commands (`help`, `units`, `plot`, `table`, memory, tab completion, persistent history) are out of scope here. Type an expression and press Enter.
 
 | Key | Action |
 |---|---|
@@ -64,7 +64,7 @@ The TUI reuses the same engine as the REPL, so variables, user functions, `ans`,
 | `Ctrl+L` | clear the history display (variables and `ans` are kept) |
 | `Ctrl+Q` | quit |
 
-`tests/tui_smoke.py` drives the app headlessly and is part of `make check`; it skips with a notice when Textual is not installed, so the suite stays green on stdlib-only machines.
+`tests/tui_smoke.py` drives the app headlessly and runs as part of `make check`. When Textual is not installed it skips with a notice, so the suite stays green on stdlib-only machines.
 
 ## Screenshots
 
@@ -76,11 +76,11 @@ The TUI reuses the same engine as the REPL, so variables, user functions, `ans`,
 
 ## Related Mark44928 projects
 
-- [Plusalator](https://github.com/Mark44928/Plusalator) — the original C++17 implementation
-- [CalculaHTML](https://github.com/Mark44928/CalculaHTML) — offline browser calculator
-- [Solvamath](https://github.com/Mark44928/Solvamath) — terminal math puzzle game
-- [plusafetch](https://github.com/Mark44928/plusafetch) — fast C++23 system fetch
-- [Greenit](https://github.com/Mark44928/Greenit) · [Bluney](https://github.com/Mark44928/Bluney) · [Yellen](https://github.com/Mark44928/Yellen) — theme families
+- [Plusalator](https://github.com/Mark44928/Plusalator): the original C++17 implementation
+- [CalculaHTML](https://github.com/Mark44928/CalculaHTML): offline browser calculator
+- [Solvamath](https://github.com/Mark44928/Solvamath): terminal math puzzle game
+- [plusafetch](https://github.com/Mark44928/plusafetch): fast C++23 system fetch
+- [Greenit](https://github.com/Mark44928/Greenit) · [Bluney](https://github.com/Mark44928/Bluney) · [Yellen](https://github.com/Mark44928/Yellen): theme families
 - Full hub: [Mark44928](https://mark44928.github.io/Mark44928/)
 
 ## License
