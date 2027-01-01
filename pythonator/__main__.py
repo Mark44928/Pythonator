@@ -401,26 +401,49 @@ COMMAND_NAMES = (
     "primes", "factorize", "table", "plot", "explain", "exit", "quit", "q",
 )
 
+BANNER_GRADIENT = (
+    (139, 244, 255),
+    (95, 216, 255),
+    (98, 184, 255),
+    (126, 156, 255),
+    (169, 139, 250),
+    (236, 140, 224),
+    (255, 178, 156),
+)
+
 def banner_rows():
     rows = [row.rstrip() for row in BANNER.strip("\n").splitlines()]
     return [row for row in rows if row]
 
+def banner_color(t):
+    t = max(0.0, min(1.0, t))
+    pos = t * (len(BANNER_GRADIENT) - 1)
+    index = min(len(BANNER_GRADIENT) - 1, int(pos))
+    if index == len(BANNER_GRADIENT) - 1:
+        return BANNER_GRADIENT[index]
+    frac = pos - index
+    start, end = BANNER_GRADIENT[index], BANNER_GRADIENT[index + 1]
+    return tuple(round(start[i] * (1 - frac) + end[i] * frac) for i in range(3))
+
 def print_banner(theme):
     rows = banner_rows()
     count = len(rows)
-    for index, row in enumerate(rows):
-        f = index / (count - 1) if count > 1 else 0.0
-        if f < 0.33:
-            t = f * 3.0
-            base, target = theme.accent, theme.prompt
-        elif f < 0.66:
-            t = (f - 0.33) * 3.0
-            base, target = theme.prompt, theme.result
-        else:
-            t = min(1.0, max(0.0, (f - 0.66) * 3.0))
-            base, target = theme.result, theme.accent
-        mixed = tuple(round(base[i] * (1 - t) + target[i] * t) for i in range(3))
-        print(paint(mixed, row, bold=True))
+    width = max((len(row) for row in rows), default=0)
+    enabled = color_enabled()
+    for row_index, row in enumerate(rows):
+        if not enabled:
+            print(row)
+            continue
+        vertical = row_index / (count - 1) if count > 1 else 0.0
+        line = []
+        for column, char in enumerate(row):
+            if char == " ":
+                line.append(char)
+                continue
+            horizontal = column / (width - 1) if width > 1 else 0.0
+            t = horizontal * 0.78 + vertical * 0.22
+            line.append(color(banner_color(t), char, bold=True))
+        print("".join(line))
 
 def rule_line(theme, context):
     status = f"{theme.name} · {len(context.vars)} vars {len(context.functions)} funcs"

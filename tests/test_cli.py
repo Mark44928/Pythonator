@@ -62,6 +62,12 @@ class CliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("different categories", result.stderr)
 
+    def test_repl_banner_has_smooth_truecolor_gradient(self):
+        result = self.run_cli(input_text="q\n", env_extra={"FORCE_COLOR": "1"})
+        self.assertEqual(result.returncode, 0)
+        colors = set(__import__("re").findall(r"38;2;(\d+);(\d+);(\d+)", result.stdout))
+        self.assertGreater(len(colors), 50, result.stdout)
+
     def test_repl_units(self):
         result = self.run_cli(input_text="units 1 km m\nunits 1 km kg\nq\n")
         self.assertEqual(result.returncode, 0)

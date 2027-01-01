@@ -48,21 +48,27 @@ pythonator --list-functions
 
 ## TUI edition
 
-One focused Textual screen: a scrollable history of expressions and results, a large result line and an expression input. It ships as an **optional extra**. The engine, REPL and `--eval` stay pure stdlib, and the TUI soft-imports Textual, so a missing install prints a clean hint instead of a traceback.
+A full Textual workbench: a truecolor gradient banner, a live status line (theme, angle, mode, user vars/funcs, memory), a scrollable history, a large result card with error styling, live expression preview, ghost completion and a themed prompt. It ships as an **optional extra**. The engine, REPL and `--eval` stay pure stdlib, and the TUI soft-imports Textual, so a missing install prints a clean hint instead of a traceback.
 
 ```bash
 pip install 'pythonator[tui]'   # installs Textual (textual>=1.0)
 pythonator --tui                 # or: python -m pythonator --tui
 ```
 
-The TUI runs the same engine as the REPL, so variables, user functions, `ans`, implicit multiplication, percent, angle/mode and the saved theme all behave identically. REPL-only commands (`help`, `units`, `plot`, `table`, memory, tab completion, persistent history) are out of scope here. Type an expression and press Enter.
+The TUI runs the same engine as the REPL, so variables, user functions, `ans`, implicit multiplication, percent, angle/mode and the saved theme work identically. The REPL commands are available too: `help`, `theme`, `angle`, `mode`, `vars`, `funcs`, `reset`, `del`, `fluffless`, memory (`ms`/`mr`/`m+`/`m-`/`mc`), `units`, `stats`, `primes`, `factorize`, `table`, `plot`, `explain`, `clear`, `tea`, `version` and `exit`. History is session-local in the TUI; the REPL keeps its persistent history file.
 
 | Key | Action |
 |---|---|
-| `Enter` | evaluate the expression |
-| `↑` / `↓` | recall the previous / next expression from this session's history |
+| `Enter` | evaluate the expression or run a command |
+| `↑` / `↓` | recall the previous / next command or expression from this session |
+| `→` | accept the ghost completion (functions, variables, commands) |
+| `Ctrl+T` | cycle themes live |
+| `Ctrl+G` | cycle angle unit (rad → deg → grad) |
+| `Ctrl+R` | reset user variables and functions |
 | `Ctrl+L` | clear the history display (variables and `ans` are kept) |
 | `Ctrl+Q` | quit |
+
+Live preview evaluates the current line on a scratch copy of the context, so incomplete or invalid input never changes variables, `ans` or memory. Terminal colours stay plain with `--fluffless` or the `fluffless on` command.
 
 `tests/tui_smoke.py` drives the app headlessly and runs as part of `make check`. When Textual is not installed it skips with a notice, so the suite stays green on stdlib-only machines.
 

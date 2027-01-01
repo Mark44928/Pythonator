@@ -29,24 +29,27 @@ except ImportError:
     HAVE_TEXTUAL = False
 
 import pythonator.tui as tui_module
-from pythonator.engine import Context, EngineError, eval_statements, format_value
+from pythonator.engine import Context, EngineError, convert_unit, eval_statements, format_number, format_value
+from pythonator.theme import get_theme
 from pythonator.tui import MISSING_TEXTUAL_MESSAGE
 from pythonator.tui import run as tui_run
 
 if HAVE_TEXTUAL:
     from textual.messages import ExitApp
-    from textual.widgets import Input
+    from textual.widgets import Input, Static
 
     from pythonator.tui import PythonatorApp
 
 
-def engine_result(expressions):
+def engine_result(expressions, angle="rad", radix=10):
     """Display text for one or more expressions, computed by the engine.
 
     Expressions share one Context, mirroring how the REPL (and the TUI) keep
     variables and `ans` across lines.
     """
     context = Context()
+    context.angle = angle
+    context.radix = radix
     rendered = []
     for expression in expressions:
         results = eval_statements(expression, context)
@@ -221,6 +224,148 @@ class TuiSmokeTests(unittest.TestCase):
                 await pilot.press("down")
                 await pilot.pause()
                 self.assertEqual(field.value, "")
+
+        asyncio.run(scenario())
+
+    @unittest.skipUnless(HAVE_TEXTUAL, "Textual is not installed")
+    def test_live_preview_and_ghost_completion(self):
+        expected = engine_result(["2+3*4"])[0]
+
+        async def scenario():
+            async with PythonatorApp().run_test(size=(100, 30)) as pilot:
+                await pilot.pause()
+                field = pilot.app.query_one("#input", Input)
+                preview = pilot.app.query_one("#preview", Static)
+                field.value = "2+3*4"
+                await pilot.pause()
+                self.assertEqual(str(preview.renderable), f"preview  {expected}")
+                field.value = "2 + @"
+                await pilot.pause()
+                self.assertEqual(str(preview.renderable), "")
+                field.value = ""
+                field.focus()
+                await pilot.press("s", "q")
+                await pilot.pause()
+                self.assertEqual(field.value, "sq")
+                await pilot.press("right")
+                await pilot.pause()
+                self.assertEqual(field.value, "sqrt")
+                field.value = ""
+                await pilot.pause()
+                self.assertEqual(str(preview.renderable), "")
+
+        asyncio.run(scenario())
+
+    @unittest.skipUnless(HAVE_TEXTUAL, "Textual is not installed")
+    def test_commands_context_memory_and_theme(self):
+        sine = engine_result(["sin(30)"], angle="deg")[0]
+        hex_result = engine_result(["255"], angle="deg", radix=16)[0]
+
+        async def scenario():
+            async with PythonatorApp().run_test(size=(100, 30)) as pilot:
+                await pilot.pause()
+                app = pilot.app
+                await type_expression(pilot, "angle deg")
+                self.assertIn("angle deg", str(app.query_one("#status", Static).renderable))
+                await type_expression(pilot, "sin(30)")
+                self.assertEqual(result_text(app), sine)
+
+                await type_expression(pilot, "mode hex")
+                await type_expression(pilot, "255")
+                self.assertEqual(result_text(app), hex_result)
+                await type_expression(pilot, "mode dec")
+
+                await type_expression(pilot, "theme ocean")
+                self.assertEqual(app.py_theme.name, "ocean")
+                self.assertEqual(app.get_css_variables()["py-accent"], "#00b4ff")
+                self.assertIn("ocean", str(app.query_one("#status", Static).renderable))
+
+                await type_expression(pilot, "x=5")
+                await type_expression(pilot, "f(t)=t+1")
+                await type_expression(pilot, "ms 42")
+                await type_expression(pilot, "m+ 8")
+                await type_expression(pilot, "mr")
+                await type_expression(pilot, "vars")
+                await type_expression(pilot, "funcs")
+                status = str(app.query_one("#status", Static).renderable)
+                self.assertIn("memory 50", status)
+                self.assertIn("1 vars", status)
+                self.assertIn("1 funcs", status)
+                lines = log_lines(app)
+                self.assertIn("memory 50", lines)
+                self.assertTrue(any(line.startswith("x ") for line in lines), lines)
+                self.assertIn("f(t)", lines)
+
+                await type_expression(pilot, "reset")
+                self.assertNotIn("x", app.context.vars)
+                self.assertEqual(app.context.functions, {})
+
+        asyncio.run(scenario())
+
+    @unittest.skipUnless(HAVE_TEXTUAL, "Textual is not installed")
+    def test_command_suite_units_stats_plot_help(self):
+        converted = f"5 km = {format_number(convert_unit(5.0, 'km', 'mi'))} mi"
+
+        async def scenario():
+            async with PythonatorApp().run_test(size=(100, 34)) as pilot:
+                await pilot.pause()
+                app = pilot.app
+                await type_expression(pilot, "units 5 km mi")
+                await type_expression(pilot, "stats 1 2 3")
+                await type_expression(pilot, "factorize 84")
+                await type_expression(pilot, "primes 10")
+                await type_expression(pilot, "explain 2+3*4")
+                await type_expression(pilot, "table x^2 0 2")
+                await type_expression(pilot, "plot sin(x) -1 1")
+                await type_expression(pilot, "help commands")
+                lines = log_lines(app)
+                self.assertIn(converted, lines)
+                self.assertTrue(any(line.startswith("mean") and line.rstrip().endswith("2") for line in lines), lines)
+                self.assertIn("84 = 2 × 2 × 3 × 7", lines)
+                self.assertIn("2 3 5 7", lines)
+                self.assertTrue(any("sin" in line for line in lines))
+                self.assertTrue(any("█" in line for line in lines), lines)
+                self.assertTrue(any("vars" in line for line in lines))
+
+        asyncio.run(scenario())
+
+    @unittest.skipUnless(HAVE_TEXTUAL, "Textual is not installed")
+    def test_keyboard_shortcuts_error_style_and_fluffless(self):
+        async def scenario():
+            async with PythonatorApp().run_test(size=(100, 30)) as pilot:
+                await pilot.pause()
+                app = pilot.app
+                initial_theme = app.py_theme.name
+                await pilot.press("ctrl+t")
+                await pilot.pause()
+                self.assertNotEqual(app.py_theme.name, initial_theme)
+                self.assertEqual(
+                    app.get_css_variables()["py-accent"],
+                    "#{:02x}{:02x}{:02x}".format(*get_theme(app.py_theme.name).accent),
+                )
+                await pilot.press("ctrl+g")
+                await pilot.pause()
+                self.assertEqual(app.context.angle, "deg")
+
+                await type_expression(pilot, "1/0")
+                result = app.query_one("#result", Static)
+                self.assertTrue(result.has_class("error"))
+                await type_expression(pilot, "1+1")
+                self.assertFalse(result.has_class("error"))
+
+                await type_expression(pilot, "x=5")
+                await pilot.press("ctrl+r")
+                await pilot.pause()
+                self.assertNotIn("x", app.context.vars)
+
+                await type_expression(pilot, "fluffless on")
+                self.assertTrue(app.fluffless)
+                self.assertTrue(app.has_class("fluffless"))
+                self.assertIn("fluffless enabled", log_lines(app))
+                await type_expression(pilot, "fluffless off")
+                self.assertFalse(app.fluffless)
+                self.assertFalse(app.has_class("fluffless"))
+                self.assertIn("fluffless disabled", log_lines(app))
 
         asyncio.run(scenario())
 
