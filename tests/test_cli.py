@@ -163,6 +163,16 @@ class CliTests(unittest.TestCase):
             self.assertEqual(result.stdout.strip(), "0.5")
             self.assertNotIn("Traceback", result.stderr)
 
+    def test_invalid_config_theme_is_normalized(self):
+        with tempfile.TemporaryDirectory() as cfg:
+            pathlib.Path(cfg, "pythonator").mkdir(parents=True)
+            pathlib.Path(cfg, "pythonator", "config.json").write_text(
+                '{"theme": ["not", "a", "theme"], "angle": "rad", "mode": "dec"}')
+            result = self.run_cli("--eval", "1+1", env_extra={"XDG_CONFIG_HOME": cfg})
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(result.stdout.strip(), "2")
+            self.assertNotIn("Traceback", result.stderr)
+
     def test_help_topics(self):
         result = self.run_cli(input_text="help units\nq\n")
         self.assertEqual(result.returncode, 0)

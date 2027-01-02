@@ -80,6 +80,8 @@ def load_config():
         config["angle"] = "rad"
     if config.get("mode") not in ("dec", "hex", "bin", "sci"):
         config["mode"] = "dec"
+    if config.get("theme") not in theme_names():
+        config["theme"] = "greenit"
     config["fluffless"] = config.get("fluffless") is True
     return config
 
